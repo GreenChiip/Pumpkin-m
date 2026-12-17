@@ -1,3 +1,5 @@
+use pumpkin_data::block_registry::BlockDrops;
+use pumpkin_data::item::Item;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{Block, BlockId, BlockState};
 
@@ -528,16 +530,16 @@ pub fn collect_loot(
 }
 
 /// Evaluate predicates against the live block without firing drop callbacks.
+///
+/// Vanilla blocks drop from their loot table; a block registered at runtime drops whatever its
+/// registration says (`BlockDrops`), since it has no vanilla loot table of its own.
 pub(crate) fn roll_loot(
     world: &Arc<World>,
     block: &Block,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
-    let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) else {
-        return Vec::new();
-    };
-    // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
-    let seed: i64 = rand::random();
+    // The loot conditions and nested table lookups below read the world and the held tool, which
+    // callers may not have filled in.
     let params = LootContextParameters {
         world: Some(world),
         tool: Some(
@@ -548,7 +550,44 @@ pub(crate) fn roll_loot(
         ),
         ..params.clone()
     };
-    crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
+    let Some(info) = block.dynamic_info() else {
+        return block
+            .loot_table
+            .map(|key| loot_table_items(world, key, &params))
+            .unwrap_or_default();
+    };
+    match &info.registration.drops {
+        BlockDrops::Nothing => Vec::new(),
+        BlockDrops::LootTable(key) => loot_table_items(world, key, &params),
+        BlockDrops::SelfItem => {
+            // The `survives_explosion` condition of the vanilla block loot tables.
+            if params
+                .explosion_radius
+                .is_some_and(|radius| rand::random::<f32>() > 1.0 / radius)
+            {
+                return Vec::new();
+            }
+            Item::from_id(block.item_id)
+                .filter(|_| block.item_id != 0)
+                .map(|item| vec![ItemStack::new(1, item)])
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// Rolls a loot table by registry key. Shared by vanilla loot-table lookups and the
+/// `BlockDrops::LootTable` case for a runtime-registered block.
+fn loot_table_items(
+    world: &Arc<World>,
+    key: &str,
+    params: &LootContextParameters,
+) -> Vec<ItemStack> {
+    let Some(loot_table) = world.get_loot_table(key) else {
+        return Vec::new();
+    };
+    // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
+    let seed: i64 = rand::random();
+    crate::world::loot::generate_loot_from_handle(&loot_table, seed, params)
 }
 
 pub(crate) fn finish_loot(

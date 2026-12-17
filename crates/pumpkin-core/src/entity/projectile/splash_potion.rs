@@ -84,13 +84,22 @@ fn is_water_potion(stack: &ItemStack) -> bool {
 }
 
 fn potion_has_tag(stack: &ItemStack, tag: pumpkin_data::tag::Tag) -> bool {
-    let (names, ids) = tag;
+    let (names, ids, tag_name) = tag;
     stack
         .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
         .and_then(|contents| contents.potion_id)
         .and_then(|id| u8::try_from(id).ok())
         .and_then(pumpkin_data::potion::Potion::from_id)
-        .is_some_and(|potion| names.contains(&potion.name) || ids.contains(&u16::from(potion.id)))
+        .is_some_and(|potion| {
+            names.contains(&potion.name)
+                || ids.contains(&u16::from(potion.id))
+                || pumpkin_data::dynamic_tag::contains_id(
+                    pumpkin_data::tag::RegistryKey::Potion,
+                    tag_name,
+                    u16::from(potion.id),
+                )
+                .unwrap_or(false)
+        })
 }
 
 pub(crate) fn hurts_water_sensitive_entities(stack: &ItemStack) -> bool {

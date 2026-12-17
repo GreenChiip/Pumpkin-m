@@ -279,6 +279,32 @@ impl Chunk {
         heightmaps
     }
 
+    /// A throwaway `Level` value to [`std::mem::replace`] `self` with while we move its
+    /// `ProtoChunk` out by value below, instead of cloning it.
+    fn dummy_level_placeholder() -> Self {
+        Self::Level(Arc::new(ChunkData {
+            section: ChunkSections::new(0, 0),
+            heightmap: Mutex::default(),
+            x: 0,
+            z: 0,
+            block_ticks: ChunkTickScheduler::default(),
+            fluid_ticks: ChunkTickScheduler::default(),
+            block_entity_snapshot_revision: AtomicU64::new(0),
+            pending_block_entities: Mutex::default(),
+            light_engine: Mutex::new(ChunkLight::default()),
+            light_populated: AtomicBool::new(false),
+            status: ChunkStatus::Empty,
+            blending_data: None,
+            dirty: AtomicBool::new(false),
+            holds_unregistered_blocks: AtomicBool::new(false),
+            inhabited_time: AtomicU64::new(0),
+            custom_data: Mutex::new(NbtCompound::new()),
+            sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
+            preserved_tags: Mutex::new(NbtCompound::new()),
+            structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),
+        }))
+    }
+
     pub fn upgrade_to_level_chunk(
         &mut self,
         dimension: &Dimension,
@@ -286,29 +312,7 @@ impl Chunk {
     ) {
         // Take ownership of the ProtoChunk by temporarily replacing with a dummy value
         // This allows us to move the light data instead of cloning it
-        let proto_chunk_box = match std::mem::replace(
-            self,
-            Self::Level(Arc::new(ChunkData {
-                section: ChunkSections::new(0, 0),
-                heightmap: Mutex::default(),
-                x: 0,
-                z: 0,
-                block_ticks: ChunkTickScheduler::default(),
-                fluid_ticks: ChunkTickScheduler::default(),
-                block_entity_snapshot_revision: AtomicU64::new(0),
-                pending_block_entities: Mutex::default(),
-                light_engine: Mutex::new(ChunkLight::default()),
-                light_populated: AtomicBool::new(false),
-                status: ChunkStatus::Empty,
-                blending_data: None,
-                dirty: AtomicBool::new(false),
-                inhabited_time: AtomicU64::new(0),
-                custom_data: Mutex::new(NbtCompound::new()),
-                sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
-                preserved_tags: Mutex::new(NbtCompound::new()),
-                structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),
-            })),
-        ) {
+        let proto_chunk_box = match std::mem::replace(self, Self::dummy_level_placeholder()) {
             Self::Proto(proto) => proto,
             Self::Level(_) => panic!("Cannot upgrade a Level chunk"),
         };
@@ -381,6 +385,7 @@ impl Chunk {
             x: proto_chunk.x,
             z: proto_chunk.z,
             dirty: AtomicBool::new(true),
+            holds_unregistered_blocks: AtomicBool::new(false),
             block_ticks: ChunkTickScheduler::default(),
             fluid_ticks: ChunkTickScheduler::from_iter(proto_chunk.fluid_ticks),
             block_entity_snapshot_revision: AtomicU64::new(0),
